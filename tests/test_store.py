@@ -148,7 +148,7 @@ async def test_feedback_and_enrichment_are_recorded(env):
     )  # fmt: skip
     await repo.save_enrichment(
         "t1", sid, website="https://acme.test", pages=["https://acme.test"], outcome="ok",
-        seed={}, duration_ms=120, usage=Usage(5000, 500, 0, 0),
+        seed={}, context={}, duration_ms=120, usage=Usage(5000, 500, 0, 0),
     )  # fmt: skip
 
 
@@ -217,6 +217,7 @@ async def test_deleting_a_tenant_removes_everything_it_stored_and_nothing_else(e
             pages=[],
             outcome="skipped",
             seed={},
+            context={},
             duration_ms=0,
             usage=Usage(),
         )
@@ -248,3 +249,34 @@ async def test_sessions_for_a_new_tenant_can_start_at_the_same_moment(env):
     repo, _, _ = env
     await asyncio.gather(*[repo.ensure_tenant("brand-new", "Acme") for _ in range(8)])
     await repo.ensure_tenant("brand-new", "Acme")  # and again afterwards
+
+
+async def _save(repo, sid, *, seed, context, site="https://acme.test"):
+    await repo.save_enrichment(
+        "t1", sid, website=site, pages=[site], outcome="ok", seed=seed, context=context,
+        duration_ms=10, usage=Usage(),
+    )  # fmt: skip
+
+
+async def test_enrichment_context_round_trips(env):
+    repo, _, _ = env
+    sid = await new_session(repo)
+    context = {"offering": "invoicing software", "claims": ["trusted by 500 firms"]}
+    await _save(repo, sid, seed={"a": {"v": 1}}, context=context)
+    cached = await repo.cached_enrichment("https://acme.test", 7)
+    assert cached is not None and cached.context == context
+
+
+async def test_cache_ignores_rows_saved_without_a_context(env):
+    repo, _, _ = env
+    sid = await new_session(repo)
+    await _save(repo, sid, seed={"a": {"v": 1}}, context={})
+    assert await repo.cached_enrichment("https://acme.test", 7) is None
+
+
+async def test_list_enrichment_returns_the_context(env):
+    repo, _, _ = env
+    sid = await new_session(repo)
+    await _save(repo, sid, seed={}, context={"offering": "x"})
+    [run] = await repo.list_enrichment("t1", sid)
+    assert run.context == {"offering": "x"}

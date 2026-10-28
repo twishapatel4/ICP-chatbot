@@ -267,3 +267,75 @@ def test_the_interviewer_prompt_states_the_rules_the_code_cannot():
         "never ask for personal data".lower(),
     ):
         assert needle.lower() in INTERVIEWER_PROMPT.lower(), needle
+
+
+# -- site conflicts --------------------------------------------------------------------------
+
+
+def test_user_value_with_nothing_in_common_with_the_site_is_a_conflict():
+    from icp_chatbot.engine.extraction import conflicts_with_site
+
+    assert conflicts_with_site(["Banks"], ["Hospitals"])
+    state = SessionState()
+    inferred(state, "industries", ["Banks", "Retail"])
+    outcome = apply_extraction(state, result(up("industries", ["Hospitals"])), 1)
+    assert outcome.site_conflicts == {"industries": (["Banks", "Retail"], ["Hospitals"])}
+
+
+def test_an_addition_or_wording_variant_is_not_a_conflict():
+    from icp_chatbot.engine.extraction import conflicts_with_site
+
+    assert not conflicts_with_site(["Banks"], ["banks", "hospitals"])  # also X
+    assert not conflicts_with_site(["Payroll software"], ["payroll"])  # wording variant
+    assert not conflicts_with_site(["Banks"], [])
+    state = SessionState()
+    inferred(state, "industries", ["Banks"])
+    outcome = apply_extraction(state, result(up("industries", ["Banks", "Hospitals"])), 1)
+    assert outcome.site_conflicts == {}
+
+
+def test_the_user_value_replaces_the_site_value_and_the_site_value_stays_in_seed():
+    state = SessionState()
+    inferred(state, "industries", ["Banks"])
+    state.seed["industries"] = state.slots["industries"].model_copy()
+    outcome = apply_extraction(state, result(up("industries", ["Hospitals"])), 1)
+    assert "industries" in outcome.site_conflicts
+    assert state.slots["industries"].values == ["Hospitals"]
+    assert state.slots["industries"].source == SlotSource.STATED
+    assert state.seed["industries"].values == ["Banks"]
+
+
+def test_extra_fields_never_raise_a_conflict():
+    # extras (a tier C field, an industry field of their own) live only in the site context and
+    # are never seeded, so the user's value has nothing to clash with; a mapped field does
+    from icp_chatbot.domain.slots import CustomField
+    from icp_chatbot.domain.state import DomainContext
+    from icp_chatbot.enrichment.context import ContextField, SiteContext, to_seed
+
+    ctx = SiteContext(
+        fields=[
+            ContextField(key="industries", values=["Banks"], evidence=["We serve banks"]),
+            ContextField(key="company_type", values=["Agency"], evidence=["A digital agency"]),
+            ContextField(key="fleet_size", values=["10 trucks"], evidence=["Our 10 trucks"]),
+        ]
+    )
+    assert [f.key for f in ctx.extras] == ["company_type", "fleet_size"]
+    fleet = CustomField(key="fleet_size", label="Fleet size", ask="How many trucks?")
+    state = SessionState(
+        slots=to_seed(ctx),
+        seed=to_seed(ctx),
+        site_context=ctx.model_dump(mode="json"),
+        domain=DomainContext(industry="Logistics", fields=[fleet]),
+    )
+    outcome = apply_extraction(
+        state,
+        result(
+            up("industries", ["Hospitals"]),
+            up("company_type", ["Manufacturer"]),
+            up("fleet_size", ["500 trucks"]),
+        ),
+        1,
+    )
+    assert outcome.site_conflicts == {"industries": (["Banks"], ["Hospitals"])}
+    assert state.slots["company_type"].values == ["Manufacturer"]  # recorded all the same
+    assert state.slots["fleet_size"].values == ["500 trucks"]

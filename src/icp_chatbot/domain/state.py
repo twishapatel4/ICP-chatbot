@@ -123,6 +123,9 @@ class SessionState(BaseModel):
     domain: DomainContext | None = None
     slots: dict[str, SlotValue] = Field(default_factory=dict)
     seed: dict[str, SlotValue] = Field(default_factory=dict)  # raw enrichment output, kept apart
+    site_context: dict | None = None  # the website read (SiteContext.model_dump), None if unread
+    site_conflicts_pending: list[str] = Field(default_factory=list)  # site vs. user clashes to raise
+    site_conflicts_asked: list[str] = Field(default_factory=list)  # clashes already raised
     summary: str = ""
     last_turns: list[TurnPair] = Field(default_factory=list)  # at most the last two
     asked_slots: dict[str, int] = Field(default_factory=dict)  # slot key -> times asked

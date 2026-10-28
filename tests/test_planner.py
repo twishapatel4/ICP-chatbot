@@ -1,11 +1,15 @@
+from icp_chatbot.domain.slots import SLOT_LIST, Tier
 from icp_chatbot.domain.state import SessionState, SlotSource, SlotValue
 from icp_chatbot.engine.planner import (
+    FLOOR_CONFIDENCE,
     PROGRESS_CAP,
+    SITE_PROGRESS_CAP,
     enough_for_icp,
     icp_floor_met,
     interview_progress,
     missing_core_slots,
 )
+from icp_chatbot.enrichment.context import ContextField, SiteContext, to_seed
 
 
 def known(state, key, confidence=0.9, values=("x",)):
@@ -13,6 +17,21 @@ def known(state, key, confidence=0.9, values=("x",)):
         values=list(values), confidence=confidence, source=SlotSource.STATED
     )
     return state
+
+
+def full_site(quotes: int, keys=None) -> SiteContext:
+    """A site that says something about every tier A and B field, each backed by `quotes`."""
+    keys = keys or [s.key for s in SLOT_LIST if s.tier in (Tier.A, Tier.B)]
+    return SiteContext(
+        fields=[
+            ContextField(
+                key=k,
+                values=["B2B"] if k == "business_model" else [f"{k} value"],
+                evidence=[f"{k} quote {i}" for i in range(quotes)],
+            )
+            for k in keys
+        ]
+    )
 
 
 def test_an_empty_state_has_every_core_field_missing_and_is_not_enough():
@@ -79,6 +98,26 @@ def test_the_product_described_on_their_website_counts_once_they_have_seen_it():
     assert not icp_floor_met(state)  # a guessed customer fact still never counts
 
 
+def test_a_thinly_quoted_website_product_still_counts_once_they_have_seen_it():
+    # the gate is unchanged by the evidence scale: one quote gives a low score (0.25), but the
+    # product was put to them in the opener all the same
+    ctx = SiteContext(fields=[ContextField(key="product", values=["LMS"], evidence=["We sell an LMS"])])
+    state = SessionState(slots=to_seed(ctx), answers_received=1)
+    assert state.slots["product"].confidence < FLOOR_CONFIDENCE
+    for key in ("industries", "buyer_roles", "company_size"):
+        known(state, key)
+    assert not icp_floor_met(state)  # one reply is too early
+    state.answers_received = 2
+    assert icp_floor_met(state)
+
+
+def test_site_evidence_alone_never_satisfies_enough_for_icp():
+    ctx = full_site(quotes=3)
+    for agent_enough in (None, True):
+        state = SessionState(slots=to_seed(ctx), answers_received=5, agent_enough=agent_enough)
+        assert not enough_for_icp(state)
+
+
 # the progress bar
 
 
@@ -122,3 +161,42 @@ def test_progress_waits_below_the_cap_until_the_interview_is_enough():
     assert interview_progress(state).percent == PROGRESS_CAP
     state.agent_enough = True
     assert interview_progress(state).percent == 100
+
+
+# the progress bar with website values
+
+
+def site_percent(ctx: SiteContext) -> int:
+    return interview_progress(SessionState(slots=to_seed(ctx))).percent
+
+
+def test_an_empty_site_starts_the_bar_at_zero():
+    assert site_percent(SiteContext()) == 0
+
+
+def test_a_site_that_covers_every_field_at_full_evidence_stays_within_the_site_cap():
+    assert SITE_PROGRESS_CAP == 0.30
+    assert site_percent(full_site(quotes=3)) == 30  # uncapped it would read about 71%
+    assert interview_progress(SessionState(slots=to_seed(full_site(quotes=3)))).known == 0
+
+
+def test_a_richer_site_scores_higher_than_a_poorer_one_up_to_the_cap():
+    few = ["product", "industries"]
+    more = [*few, "geographies", "pain_points", "buyer_roles"]
+    thin, rich = site_percent(full_site(1, few)), site_percent(full_site(3, few))
+    wider = site_percent(full_site(3, more))
+    assert 0 < thin < rich < wider <= 30
+    # past the cap more evidence adds nothing: the bar never reads high from a wordy site
+    assert site_percent(full_site(1)) == site_percent(full_site(3)) == 30
+
+
+def test_a_confirmed_answer_on_top_of_the_site_still_raises_the_bar():
+    state = SessionState(slots=to_seed(full_site(quotes=3)))
+    site_only = interview_progress(state)
+    state.slots["product"] = SlotValue(
+        values=["product value"], confidence=0.9, source=SlotSource.CONFIRMED
+    )
+    confirmed = interview_progress(state)
+    assert confirmed.percent > site_only.percent and confirmed.known == site_only.known + 1
+    known(state, "pain_points")
+    assert interview_progress(state).percent > confirmed.percent

@@ -138,6 +138,23 @@ async def test_replay_with_a_detail_phase_asks_the_extra_questions():
     assert result.errors == [] and result.recall == 1.0
 
 
+async def test_replay_reads_the_site_within_the_configured_time_limit(monkeypatch):
+    # the eval must read the site as production does (40 s), not with the 5 s class default
+    from icp_chatbot.eval import replay
+
+    limits = []
+
+    class Spy(replay.EnrichmentService):
+        def __init__(self, llm, fetcher, *, timeout_s=5.0):
+            limits.append(timeout_s)
+            super().__init__(llm, fetcher, timeout_s=timeout_s)
+
+    monkeypatch.setattr(replay, "EnrichmentService", Spy)
+    settings = Settings(_env_file=None, enrichment_timeout_seconds=12.5)
+    await replay_case(case(name="limit"), FakeLLM({}), settings)
+    assert limits == [12.5]
+
+
 async def test_a_case_that_breaks_is_reported_without_stopping_the_run():
     broken = case(name="broken")  # the fake has no scripted interviewer replies, so the engine fails
     result = await replay_case(broken, FakeLLM({}), SETTINGS)

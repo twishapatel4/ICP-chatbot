@@ -1,8 +1,9 @@
 from icp_chatbot.config import Settings
 from icp_chatbot.domain.signup import SignupInfo
+from icp_chatbot.enrichment.context import ContextField, SiteContext
 from icp_chatbot.enrichment.fetcher import FetchedPage, SafeFetcher
 from icp_chatbot.enrichment.pages import rank_pages, score_page
-from icp_chatbot.enrichment.service import EnrichmentService, SeedItem, SeedProfile
+from icp_chatbot.enrichment.service import MAX_EXTRA_PAGES, EnrichmentService
 from icp_chatbot.llm.fake import FakeLLM
 from icp_chatbot.versions import default_config
 
@@ -45,6 +46,59 @@ def test_deep_and_irrelevant_pages_score_nothing():
     assert score_page("https://a.test/en/pricing")[0] == "pricing"
 
 
+def test_pricing_integrations_and_case_study_pages_are_ranked():
+    urls = [
+        "https://acme.test/pricing",
+        "https://acme.test/integrations",
+        "https://acme.test/partners",
+        "https://acme.test/customers/globex-case-study",
+        "https://acme.test/products/payroll",
+        "https://acme.test/about-us",
+        "https://acme.test/industries/retail",
+        "https://acme.test/how-it-works",
+        "https://acme.test/blog/news",
+        "https://acme.test/careers",
+        "https://acme.test/random-page",
+    ]
+    chosen = rank_pages(urls, SITE, MAX_EXTRA_PAGES)
+    assert MAX_EXTRA_PAGES == 6
+    # one page per theme first (best score, shorter address wins): the case study is the
+    # customers page here; a partners page says nothing about who buys and is not read
+    assert chosen == [
+        "https://acme.test/integrations",
+        "https://acme.test/customers/globex-case-study",
+        "https://acme.test/industries/retail",
+        "https://acme.test/pricing",
+        "https://acme.test/about-us",
+        "https://acme.test/how-it-works",
+    ]
+    assert not any(x in " ".join(chosen) for x in ("blog", "careers", "random", "partners"))
+
+
+def test_the_customers_page_and_a_case_study_are_read_on_a_typical_site():
+    # final review: "partner" in the customers theme let /partners (a shorter address) take the
+    # customers place, so /customers lost its theme and the case study was never read
+    urls = [
+        "https://acme.test/pricing",
+        "https://acme.test/integrations",
+        "https://acme.test/partners",
+        "https://acme.test/customers",
+        "https://acme.test/customers/globex-case-study",
+        "https://acme.test/products/payroll",
+        "https://acme.test/about-us",
+        "https://acme.test/blog/news",
+        "https://acme.test/careers",
+        "https://acme.test/contact",
+        "https://acme.test/privacy",
+    ]
+    chosen = rank_pages(urls, SITE, MAX_EXTRA_PAGES)
+    assert "https://acme.test/customers" in chosen
+    assert "https://acme.test/customers/globex-case-study" in chosen
+    assert "https://acme.test/partners" not in chosen
+    assert score_page("https://acme.test/partners") is None
+    assert score_page("https://acme.test/integrations")[0] == "offering"
+
+
 class SitemapFetcher:
     def __init__(self, sitemap_urls, pages):
         self._sitemap, self._pages, self.fetched = sitemap_urls, pages, []
@@ -59,16 +113,16 @@ class SitemapFetcher:
 
 async def test_the_pages_to_read_come_from_the_sitemap_when_there_is_one():
     pages = {
-        u: FetchedPage(u, f"text of {u}", [], False) for u in (SITE, *rank_pages(URLS, SITE, 3))
+        u: FetchedPage(u, f"text of {u}", [], False) for u in (SITE, *rank_pages(URLS, SITE, MAX_EXTRA_PAGES))
     }
     pages["https://acme.test"] = pages[SITE]
     fetcher = SitemapFetcher(URLS, pages)
-    llm = FakeLLM({"seed": [SeedProfile(items=[SeedItem(slot="product", values=["Payroll"])])]})
+    llm = FakeLLM({"seed": [SiteContext(fields=[ContextField(key="product", values=["Payroll"])])]})
     config = default_config(Settings(_env_file=None))
     outcome = await EnrichmentService(llm, fetcher).run(
         SignupInfo("Acme", website="acme.test"), config
     )
-    assert outcome.status == "ok" and len(outcome.pages) == 4
+    assert outcome.status == "ok" and len(outcome.pages) == 7
     assert "https://acme.test/blog/ten-tips" not in fetcher.fetched
 
 

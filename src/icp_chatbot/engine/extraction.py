@@ -69,6 +69,18 @@ class ApplyOutcome:
     ignored: list[str] = field(default_factory=list)  # unknown slot keys from the model
     # slot -> (what they said before, what they say now), when they changed their own answer
     changed: dict[str, tuple[list[str], list[str]]] = field(default_factory=dict)
+    # slot -> (what the website said, what the user says now), when they have nothing in common
+    site_conflicts: dict[str, tuple[list[str], list[str]]] = field(default_factory=dict)
+
+
+def conflicts_with_site(site: list[str], said: list[str]) -> bool:
+    """True only when no value on one side equals or contains a value on the other, so an
+    addition ("also X") or a wording variant is not a conflict."""
+    a = [v.casefold().strip() for v in site if v.strip()]
+    b = [v.casefold().strip() for v in said if v.strip()]
+    if not a or not b:
+        return False
+    return not any(x in y or y in x for x in a for y in b)
 
 
 def apply_extraction(
@@ -110,6 +122,8 @@ def apply_extraction(
                 outcome.confirmed.append(update.slot)
                 outcome.applied.append(update.slot)
                 continue
+            if conflicts_with_site(existing.values, values):
+                outcome.site_conflicts[update.slot] = (list(existing.values), list(values))
         elif existing and update.confidence < existing.confidence:
             continue  # a weaker statement does not replace a stronger one
 

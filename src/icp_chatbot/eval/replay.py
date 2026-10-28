@@ -83,7 +83,9 @@ async def replay_case(
         repo = Repo(make_session_factory(db))
         if config is not None:
             await repo.publish_config(config, author="eval")
-        enrichment = EnrichmentService(llm, CaseSiteFetcher(case.website_text))
+        enrichment = EnrichmentService(
+            llm, CaseSiteFetcher(case.website_text), timeout_s=settings.enrichment_timeout_seconds
+        )
         engine = InterviewEngine(
             repo=repo, llm=llm, enrichment=enrichment, settings=settings
         )

@@ -15,12 +15,14 @@ THEMES = (
     (
         "customers",
         5,
+        # not "partner": a partners page lists resellers, not buyers, and its shorter address
+        # would take the customers place from /customers and the case studies
         ("customer", "case-stud", "client", "success-stor", "who-we-serve", "testimonial"),
     ),
     (
         "offering",
         5,
-        ("product", "solution", "service", "platform", "what-we-do", "offering", "feature"),
+        ("product", "solution", "service", "platform", "what-we-do", "offering", "feature", "integration"),
     ),
     ("audience", 4, ("industr", "use-case", "sector", "segment", "for-")),
     ("about", 3, ("about", "company", "our-story", "who-we-are")),

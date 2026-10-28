@@ -127,6 +127,7 @@ class EnrichmentRun(Base):
     pages: Mapped[list] = mapped_column(JsonType, default=list)
     outcome: Mapped[str] = mapped_column(String(12))  # ok, partial, failed, blocked, skipped
     seed: Mapped[dict] = mapped_column(JsonType, default=dict)
+    context: Mapped[dict] = mapped_column(JsonType, default=dict, server_default="{}")
     duration_ms: Mapped[int] = mapped_column(Integer, default=0)
     input_tokens: Mapped[int] = mapped_column(Integer, default=0)
     output_tokens: Mapped[int] = mapped_column(Integer, default=0)

@@ -86,6 +86,7 @@ class EnrichmentRecord:
     pages: list
     outcome: str
     seed: dict
+    context: dict
     duration_ms: int
 
 
@@ -347,6 +348,7 @@ class Repo:
         pages: list[str],
         outcome: str,
         seed: dict,
+        context: dict,
         duration_ms: int,
         usage: Usage,
     ) -> None:
@@ -359,6 +361,7 @@ class Repo:
                     pages=pages,
                     outcome=outcome,
                     seed=seed,
+                    context=context,
                     duration_ms=duration_ms,
                     input_tokens=usage.input_tokens,
                     output_tokens=usage.output_tokens,
@@ -384,9 +387,9 @@ class Repo:
                 .order_by(m.EnrichmentRun.id.desc())
             )
             for row in rows:
-                if row.seed:
+                if row.seed and row.context:  # rows from before the context was kept are a miss
                     return EnrichmentRecord(
-                        row.website, row.pages, row.outcome, row.seed, row.duration_ms
+                        row.website, row.pages, row.outcome, row.seed, row.context, row.duration_ms
                     )
         return None
 
@@ -399,7 +402,8 @@ class Repo:
                 .order_by(m.EnrichmentRun.id)
             )
             return [
-                EnrichmentRecord(r.website, r.pages, r.outcome, r.seed, r.duration_ms) for r in rows
+                EnrichmentRecord(r.website, r.pages, r.outcome, r.seed, r.context, r.duration_ms)
+                for r in rows
             ]
 
     # -- configuration versions -------------------------------------------------------------

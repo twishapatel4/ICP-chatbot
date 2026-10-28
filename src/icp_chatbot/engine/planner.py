@@ -40,13 +40,14 @@ FLOOR_CUSTOMER_FACTS = 3  # what they sell plus this many facts about who buys i
 def _told(state: SessionState, key: str) -> bool:
     """The user gave or confirmed this: a guess from their website does not count."""
     value = state.slots.get(key)
-    if not value or value.confidence < FLOOR_CONFIDENCE:
+    if not value:
         return False
-    if value.source != SlotSource.INFERRED:
-        return True
-    # what they sell was put to them in the opener ("is that right?"): once they have answered a
-    # couple of times without objecting, the description from their own website stands
-    return key == "product" and state.answers_received >= PRODUCT_SEEN_AFTER
+    if value.source == SlotSource.INFERRED:
+        # what they sell was put to them in the opener ("is that right?"): once they have answered
+        # a couple of times without objecting, the description from their own website stands,
+        # however few quotes backed it (the site's evidence score is not the user's word)
+        return key == "product" and state.answers_received >= PRODUCT_SEEN_AFTER
+    return value.confidence >= FLOOR_CONFIDENCE
 
 
 def icp_floor_met(state: SessionState) -> bool:
@@ -68,6 +69,7 @@ def enough_for_icp(state: SessionState) -> bool:
 
 TIER_A_WEIGHT = 0.7  # the must-ask fields drive the bar; the optional ones fill the rest
 PROGRESS_CAP = 90  # the bar waits here until the interview is enough
+SITE_PROGRESS_CAP = 0.30  # unconfirmed website values fill at most this share of the bar
 
 
 @dataclass(frozen=True)
@@ -85,22 +87,34 @@ def _credit(state: SessionState, slot: SlotDef) -> float:
     return min(state.confidence(slot.key) / COMPLETION_CONFIDENCE, 1.0)
 
 
+def _from_site(state: SessionState, slot: SlotDef) -> bool:
+    """The field holds only an unconfirmed value read from their website."""
+    value = state.slots.get(slot.key)
+    return slot.key not in state.skipped and value is not None and value.source == SlotSource.INFERRED
+
+
 def interview_progress(state: SessionState) -> Progress:
     """How much of the ICP is gathered, for the progress bar. Importance-weighted, must-ask fields
     count 70% and optional ones 30%; held at PROGRESS_CAP until enough_for_icp says the interview
     could stop, so the bar never reads 100% while the bot is still asking. It only reflects what is
-    gathered: finishing or building the profile does not move it."""
+    gathered: finishing or building the profile does not move it. Unconfirmed website values add
+    at most SITE_PROGRESS_CAP of the bar, so a wordy site cannot start it high; what the user said
+    or confirmed counts fully."""
 
-    def share(slots: list[SlotDef]) -> float:
+    def share(slots: list[SlotDef], site: bool) -> float:
         total = sum(s.importance for s in slots)
         if not total:
-            return 1.0
-        return sum(s.importance * _credit(state, s) for s in slots) / total
+            return 0.0 if site else 1.0
+        got = sum(s.importance * _credit(state, s) for s in slots if _from_site(state, s) == site)
+        return got / total
+
+    def weighted(site: bool) -> float:
+        return TIER_A_WEIGHT * share(tier_a, site) + (1 - TIER_A_WEIGHT) * share(tier_b, site)
 
     applicable = [s for s in state.slot_defs() if state.is_applicable(s)]
     tier_a = [s for s in applicable if s.tier == Tier.A and s.blocks]
     tier_b = [s for s in applicable if s.tier == Tier.B]
-    raw = TIER_A_WEIGHT * share(tier_a) + (1 - TIER_A_WEIGHT) * share(tier_b)
+    raw = weighted(site=False) + min(weighted(site=True), SITE_PROGRESS_CAP)
     percent = round(raw * 100)
     if not enough_for_icp(state):
         percent = min(percent, PROGRESS_CAP)
