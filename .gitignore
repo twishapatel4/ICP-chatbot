@@ -9,13 +9,13 @@ __pycache__/
 htmlcov/
 
 # Secrets and local configuration
-.env
 *.pem
 *.key
 service-account*.json
 
 # Editors and OS
 .idea/
-.vscode/
 .DS_Store
 .playwright-mcp
+config.bat
+node_modules
