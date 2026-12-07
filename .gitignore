@@ -17,5 +17,5 @@ service-account*.json
 .idea/
 .DS_Store
 .playwright-mcp
-config.bat
 node_modules
+config.bat
