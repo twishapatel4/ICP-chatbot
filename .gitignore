@@ -16,5 +16,5 @@ service-account*.json
 # Editors and OS
 .idea/
 .DS_Store
-config.bat
 node_modules
+config.bat
